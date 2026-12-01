@@ -1,0 +1,423 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'localterabox1@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function meetingDoc(meetingId) {
+      return get(/databases/$(database)/documents/meetings/$(meetingId));
+    }
+
+    function meetingExists(meetingId) {
+      return exists(/databases/$(database)/documents/meetings/$(meetingId));
+    }
+
+    function isMeetingHost(meetingId) {
+      return isSignedIn() && meetingExists(meetingId) && meetingDoc(meetingId).data.hostUid == request.auth.uid;
+    }
+
+    function isAdmittedParticipant(meetingId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid))
+        && get(/databases/$(database)/documents/meetings/$(meetingId)/participants/$(request.auth.uid)).data.status == 'admitted';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'defaultWaitingRoom', 'defaultGuestAccess', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && (!('defaultWaitingRoom' in data) || data.defaultWaitingRoom is bool)
+        && (!('defaultGuestAccess' in data) || data.defaultGuestAccess is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMeeting(data, meetingId) {
+      return data.keys().hasAll(['meetingId', 'hostUid', 'title', 'status', 'maxParticipants', 'guestAccessEnabled', 'waitingRoomEnabled', 'locked', 'createdAt', 'updatedAt', 'expiresAt'])
+        && data.keys().hasOnly(['meetingId', 'hostUid', 'hostName', 'title', 'status', 'maxParticipants', 'guestAccessEnabled', 'waitingRoomEnabled', 'locked', 'scheduledFor', 'createdAt', 'updatedAt', 'expiresAt', 'endedAt'])
+        && data.meetingId is string && data.meetingId == meetingId && isValidId(data.meetingId)
+        && data.hostUid is string && isValidId(data.hostUid)
+        && (!('hostName' in data) || (data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.status in ['scheduled', 'active', 'ended', 'expired']
+        && data.maxParticipants is int && data.maxParticipants >= 1 && data.maxParticipants <= 100
+        && data.guestAccessEnabled is bool
+        && data.waitingRoomEnabled is bool
+        && data.locked is bool
+        && (!('scheduledFor' in data) || data.scheduledFor is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAt is timestamp
+        && (!('endedAt' in data) || data.endedAt is timestamp);
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll(['identity', 'displayName', 'hostUid', 'participantRole', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['identity', 'displayName', 'userUid', 'hostUid', 'participantRole', 'status', 'joinedAt', 'leftAt', 'createdAt', 'updatedAt'])
+        && data.identity is string && isValidId(data.identity)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('userUid' in data) || (data.userUid is string && data.userUid.size() <= 128))
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.participantRole in ['host', 'participant', 'guest']
+        && data.status in ['waiting', 'admitted', 'rejected', 'removed', 'left']
+        && (!('joinedAt' in data) || data.joinedAt is timestamp)
+        && (!('leftAt' in data) || data.leftAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'hostUid', 'message', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'hostUid', 'message', 'createdAt'])
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['meetingId', 'hostUid', 'tokenHash', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['meetingId', 'hostUid', 'tokenHash', 'expiresAt', 'revokedAt', 'createdAt', 'updatedAt'])
+        && data.meetingId is string && isValidId(data.meetingId)
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.tokenHash is string && data.tokenHash.size() >= 64 && data.tokenHash.size() <= 128 && data.tokenHash.matches('^[a-f0-9]+$')
+        && data.expiresAt is timestamp
+        && (!('revokedAt' in data) || data.revokedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistory(data) {
+      return data.keys().hasAll(['meetingId', 'meetingTitle', 'hostName', 'userUid', 'participantCount', 'joinedAt', 'createdAt'])
+        && data.keys().hasOnly(['meetingId', 'meetingTitle', 'hostName', 'userUid', 'participantCount', 'durationSeconds', 'joinedAt', 'leftAt', 'createdAt'])
+        && data.meetingId is string && isValidId(data.meetingId)
+        && data.meetingTitle is string && data.meetingTitle.size() >= 1 && data.meetingTitle.size() <= 120
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.userUid is string && isValidId(data.userUid)
+        && data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 100
+        && (!('durationSeconds' in data) || (data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 864000))
+        && data.joinedAt is timestamp
+        && (!('leftAt' in data) || data.leftAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'name', 'email', 'company', 'createdAt', 'updatedAt'])
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('company' in data) || (data.company is string && data.company.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAbuseReport(data) {
+      return data.keys().hasAll(['meetingId', 'reporterUid', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['meetingId', 'reporterUid', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.meetingId is string && isValidId(data.meetingId)
+        && data.reporterUid is string && isValidId(data.reporterUid)
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 120
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
+        && data.status in ['open', 'reviewed', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['maxParticipantsCap', 'defaultWaitingRoom', 'defaultGuestAccess', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['maxParticipantsCap', 'defaultWaitingRoom', 'defaultGuestAccess', 'maintenanceNotice', 'updatedBy', 'updatedAt'])
+        && data.maxParticipantsCap is int && data.maxParticipantsCap >= 2 && data.maxParticipantsCap <= 100
+        && data.defaultWaitingRoom is bool
+        && data.defaultGuestAccess is bool
+        && (!('maintenanceNotice' in data) || (data.maintenanceNotice is string && data.maintenanceNotice.size() <= 300))
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Connection test doc (read-only health probe)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+    }
+
+    // Admins registry (server/console managed only)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Users (PII isolated strictly to owner and admin)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isValidUser(incoming(), uid)
+        && (isAdmin() || (
+          isOwner(uid)
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'defaultWaitingRoom', 'defaultGuestAccess', 'updatedAt'])
+        ));
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Meetings
+    match /meetings/{meetingId} {
+      allow get: if isValidId(meetingId) && isSignedIn() && (
+        existing().hostUid == request.auth.uid ||
+        isAdmin() ||
+        isAdmittedParticipant(meetingId)
+      );
+      allow list: if isSignedIn() && (existing().hostUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(meetingId)
+        && isSignedIn()
+        && isValidMeeting(incoming(), meetingId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status in ['scheduled', 'active']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(meetingId)
+        && isSignedIn()
+        && isValidMeeting(incoming(), meetingId)
+        && (isAdmin() || (
+          existing().hostUid == request.auth.uid
+          && existing().status != 'ended'
+          && existing().status != 'expired'
+          && incoming().meetingId == existing().meetingId
+          && incoming().hostUid == existing().hostUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'maxParticipants', 'guestAccessEnabled', 'waitingRoomEnabled', 'locked', 'expiresAt', 'endedAt', 'updatedAt'])
+        ));
+      allow delete: if isValidId(meetingId) && isAdmin();
+
+      // Participants subcollection (Master Gate)
+      match /participants/{participantId} {
+        allow get: if isValidId(meetingId) && isValidId(participantId) && isSignedIn() && (
+          isMeetingHost(meetingId) ||
+          isAdmin() ||
+          existing().userUid == request.auth.uid ||
+          isAdmittedParticipant(meetingId)
+        );
+        allow list: if isSignedIn() && (
+          existing().hostUid == request.auth.uid ||
+          existing().userUid == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(meetingId)
+          && isValidId(participantId)
+          && isSignedIn()
+          && isValidParticipant(incoming())
+          && meetingExists(meetingId)
+          && incoming().hostUid == meetingDoc(meetingId).data.hostUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (isMeetingHost(meetingId) && incoming().participantRole == 'host' && incoming().status == 'admitted') ||
+            (incoming().userUid == request.auth.uid && incoming().participantRole == 'participant' && incoming().status in ['waiting', 'admitted'])
+          );
+        allow update: if isValidId(meetingId)
+          && isValidId(participantId)
+          && isSignedIn()
+          && isValidParticipant(incoming())
+          && incoming().identity == existing().identity
+          && incoming().hostUid == existing().hostUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isMeetingHost(meetingId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'leftAt', 'updatedAt'])) ||
+            (existing().userUid == request.auth.uid && incoming().participantRole == existing().participantRole && incoming().status == 'left' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'leftAt', 'updatedAt']))
+          );
+        allow delete: if isValidId(meetingId) && isValidId(participantId) && isAdmin();
+      }
+
+      // Messages subcollection (Master Gate - only active authorized participants or host)
+      match /messages/{messageId} {
+        allow get: if isValidId(meetingId) && isValidId(messageId) && isSignedIn() && (
+          isMeetingHost(meetingId) ||
+          isAdmin() ||
+          isAdmittedParticipant(meetingId)
+        );
+        allow list: if isSignedIn() && (
+          existing().hostUid == request.auth.uid ||
+          existing().senderId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(meetingId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && isValidMessage(incoming())
+          && meetingExists(meetingId)
+          && meetingDoc(meetingId).data.status != 'ended'
+          && incoming().hostUid == meetingDoc(meetingId).data.hostUid
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isMeetingHost(meetingId) || isAdmittedParticipant(meetingId));
+        allow update, delete: if isValidId(meetingId) && isValidId(messageId) && isAdmin();
+      }
+    }
+
+    // Hashed invitations (never publicly readable)
+    match /meetingInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (existing().hostUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().hostUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(inviteId)
+        && isSignedIn()
+        && isValidInvite(incoming())
+        && isMeetingHost(incoming().meetingId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId)
+        && isSignedIn()
+        && isValidInvite(incoming())
+        && (isAdmin() || (
+          existing().hostUid == request.auth.uid
+          && incoming().meetingId == existing().meetingId
+          && incoming().hostUid == existing().hostUid
+          && incoming().tokenHash == existing().tokenHash
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['revokedAt', 'updatedAt'])
+        ));
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // Personal meeting history
+    match /meetingHistory/{historyId} {
+      allow get: if isValidId(historyId) && isSignedIn() && (existing().userUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(historyId)
+        && isSignedIn()
+        && isValidHistory(incoming())
+        && incoming().userUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(historyId)
+        && isSignedIn()
+        && isValidHistory(incoming())
+        && (isAdmin() || (
+          existing().userUid == request.auth.uid
+          && incoming().meetingId == existing().meetingId
+          && incoming().userUid == existing().userUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['leftAt', 'durationSeconds', 'participantCount'])
+        ));
+      allow delete: if isValidId(historyId) && isSignedIn() && (existing().userUid == request.auth.uid || isAdmin());
+    }
+
+    // Contacts
+    match /contacts/{contactId} {
+      allow get: if isValidId(contactId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(contactId)
+        && isSignedIn()
+        && isValidContact(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(contactId)
+        && isSignedIn()
+        && isValidContact(incoming())
+        && (isAdmin() || (
+          existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'company', 'updatedAt'])
+        ));
+      allow delete: if isValidId(contactId) && isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    // Abuse reports
+    match /abuseReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId)
+        && isSignedIn()
+        && isValidAbuseReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidAbuseReport(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Admin audit logs
+    match /adminLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && incoming().keys().hasAll(['adminUid', 'action', 'createdAt'])
+        && incoming().keys().hasOnly(['adminUid', 'action', 'targetId', 'details', 'createdAt'])
+        && incoming().adminUid == request.auth.uid
+        && incoming().action is string && incoming().action.size() >= 2 && incoming().action.size() <= 120
+        && (!('targetId' in incoming()) || (incoming().targetId is string && incoming().targetId.size() <= 128))
+        && (!('details' in incoming()) || (incoming().details is string && incoming().details.size() <= 500))
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Platform settings
+    match /platformSettings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId)
+        && isAdmin()
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

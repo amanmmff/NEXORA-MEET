@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered user profile stored under users/{uid}",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "defaultWaitingRoom": { "type": "boolean" },
+        "defaultGuestAccess": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Video conferencing room metadata",
+      "type": "object",
+      "properties": {
+        "meetingId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["scheduled", "active", "ended", "expired"] },
+        "maxParticipants": { "type": "integer" },
+        "guestAccessEnabled": { "type": "boolean" },
+        "waitingRoomEnabled": { "type": "boolean" },
+        "locked": { "type": "boolean" },
+        "scheduledFor": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["meetingId", "hostUid", "title", "status", "maxParticipants", "guestAccessEnabled", "waitingRoomEnabled", "locked", "createdAt", "updatedAt", "expiresAt"]
+    },
+    "MeetingParticipant": {
+      "title": "MeetingParticipant",
+      "description": "Participant or waiting room entry inside a meeting",
+      "type": "object",
+      "properties": {
+        "identity": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userUid": { "type": "string", "maxLength": 128 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantRole": { "type": "string", "enum": ["host", "participant", "guest"] },
+        "status": { "type": "string", "enum": ["waiting", "admitted", "rejected", "removed", "left"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "leftAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["identity", "displayName", "hostUid", "participantRole", "status", "createdAt", "updatedAt"]
+    },
+    "MeetingMessage": {
+      "title": "MeetingMessage",
+      "description": "Persistent real-time chat message in a meeting",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "hostUid", "message", "createdAt"]
+    },
+    "MeetingInvite": {
+      "title": "MeetingInvite",
+      "description": "Hashed meeting invitation record (never stores plaintext secret)",
+      "type": "object",
+      "properties": {
+        "meetingId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenHash": { "type": "string", "minLength": 64, "maxLength": 128, "pattern": "^[a-f0-9]+$" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["meetingId", "hostUid", "tokenHash", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "MeetingHistoryEntry": {
+      "title": "MeetingHistoryEntry",
+      "description": "Per-user meeting attendance history record",
+      "type": "object",
+      "properties": {
+        "meetingId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meetingTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "userUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantCount": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "leftAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["meetingId", "meetingTitle", "hostName", "userUid", "participantCount", "joinedAt", "createdAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "User saved contact entry",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "company": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "email", "createdAt", "updatedAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "User-submitted safety or abuse report",
+      "type": "object",
+      "properties": {
+        "meetingId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["meetingId", "reporterUid", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Security audit log for privileged admin actions",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "action", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration controlled by admins",
+      "type": "object",
+      "properties": {
+        "maxParticipantsCap": { "type": "integer" },
+        "defaultWaitingRoom": { "type": "boolean" },
+        "defaultGuestAccess": { "type": "boolean" },
+        "maintenanceNotice": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maxParticipantsCap", "defaultWaitingRoom", "defaultGuestAccess", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profiles with PII isolated to owner and admin"
+    },
+    "/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/Meeting" },
+      "description": "Meetings owned by authenticated hosts"
+    },
+    "/meetings/{meetingId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/MeetingParticipant" },
+      "description": "Participants and waiting room requests scoped to parent meeting"
+    },
+    "/meetings/{meetingId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MeetingMessage" },
+      "description": "Real-time meeting chat messages scoped to authorized participants"
+    },
+    "/meetingInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/MeetingInvite" },
+      "description": "SHA-256 hashed invitation tokens readable only by meeting host or admin"
+    },
+    "/meetingHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/MeetingHistoryEntry" },
+      "description": "Per-user meeting history entries"
+    },
+    "/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Personal address book contacts per authenticated user"
+    },
+    "/abuseReports/{reportId}": {
+      "schema": { "$ref": "#/entities/AbuseReport" },
+      "description": "Abuse and safety reports submitted by users"
+    },
+    "/adminLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Privileged admin action audit trail"
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform moderation and capacity settings"
+    }
+  }
+}

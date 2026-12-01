@@ -1,0 +1,6 @@
+{
+  "name": "NEXORA MEET",
+  "description": "Connect. Meet. Collaborate. Secure real-time video conferencing powered by LiveKit SFU and Firebase.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
